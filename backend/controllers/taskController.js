@@ -1,4 +1,3 @@
-const mongoose = require('mongoose');
 const Task = require('../models/Task');
 const Subtask = require('../models/Subtask');
 const Category = require('../models/Category');
@@ -212,12 +211,17 @@ exports.emptyTrash = asyncHandler(async (req, res) => {
 
 // @route GET /api/tasks/meta/categories
 exports.getCategories = asyncHandler(async (req, res) => {
-  const categories = await Category.find({ user: req.user._id }).sort({ name: 1 }).lean();
-  const counts = await Task.aggregate([
-    { $match: { user: req.user._id, deleted: false } },
-    { $group: { _id: '$category', n: { $sum: 1 } } },
+  const [categories, activeTasks] = await Promise.all([
+    Category.find({ user: req.user._id }).sort({ name: 1 }).lean(),
+    Task.find({ user: req.user._id, deleted: false }).select('category').lean(),
   ]);
-  const map = Object.fromEntries(counts.map((c) => [String(c._id), c.n]));
+  const map = {};
+  for (const t of activeTasks) {
+    if (t.category) {
+      const k = String(t.category);
+      map[k] = (map[k] || 0) + 1;
+    }
+  }
   res.json({ success: true, categories: categories.map((c) => ({ ...c, taskCount: map[String(c._id)] || 0 })) });
 });
 
@@ -245,14 +249,18 @@ exports.deleteCategory = asyncHandler(async (req, res) => {
 
 // @route GET /api/tasks/meta/tags
 exports.getTags = asyncHandler(async (req, res) => {
-  const tags = await Task.aggregate([
-    { $match: { user: req.user._id, deleted: false } },
-    { $unwind: '$tags' },
-    { $group: { _id: '$tags', n: { $sum: 1 } } },
-    { $sort: { n: -1 } },
-    { $limit: 40 },
-  ]);
-  res.json({ success: true, tags: tags.map((t) => ({ name: t._id, count: t.n })) });
+  const activeTasks = await Task.find({ user: req.user._id, deleted: false }).select('tags').lean();
+  const counts = {};
+  for (const t of activeTasks) {
+    for (const tag of t.tags || []) {
+      if (tag) counts[tag] = (counts[tag] || 0) + 1;
+    }
+  }
+  const tags = Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 40)
+    .map(([name, count]) => ({ name, count }));
+  res.json({ success: true, tags });
 });
 
 /* ------------------------------------------------------- stats / dashboard */
@@ -493,4 +501,4 @@ exports.createReminder = asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, reminder });
 });
 
-exports._helpers = { startOfDay, endOfDay, addDays, scope, mongoose };
+exports._helpers = { startOfDay, endOfDay, addDays, scope };

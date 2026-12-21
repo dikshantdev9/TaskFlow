@@ -122,7 +122,7 @@ app.use('/api', async (req, res, next) => {
 
     res.status(500).json({
       success: false,
-      message: `Database connection error: ${err.message || 'Please verify MONGO_URI and IP access (0.0.0.0/0) in MongoDB Atlas.'}`,
+      message: `Database connection error: ${err.message || 'Please verify Firebase Firestore credentials in environment variables.'}`,
       error: err.message,
     });
   }
@@ -211,7 +211,7 @@ if (require.main === module) {
 
     try {
       await connectDatabase();
-      console.log('[db] MongoDB connected successfully');
+      console.log('[db] Cloud Firestore connected successfully');
 
       if (process.env.SEED_DEMO === 'true') {
         console.log('[db] Seeding demo data...');

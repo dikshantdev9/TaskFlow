@@ -1,84 +1,97 @@
-const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const { createFirestoreModel, makeValidationError } = require('../utils/firestoreModel');
 
-const userSchema = new mongoose.Schema(
-  {
-    name: { type: String, required: [true, 'Name is required'], trim: true, maxlength: 60 },
-    email: {
-      type: String,
-      required: [true, 'Email is required'],
-      unique: true,
-      lowercase: true,
-      trim: true,
-      match: [/^\S+@\S+\.\S+$/, 'Please provide a valid email'],
-    },
-    phone: {
-      type: String,
-      default: '',
-      trim: true,
-    },
-    password: { type: String, required: [true, 'Password is required'], minlength: 6, select: false },
-    avatarColor: { type: String, default: '#0F7A52' },
-    bio: { type: String, default: '', maxlength: 240 },
-    timezone: { type: String, default: 'Asia/Kolkata' },
-
-    role: { type: String, enum: ['user', 'admin'], default: 'user' },
-    loginCount: { type: Number, default: 0 },
-    lastLogin: { type: Date, default: null },
-
-    // Subscription & Pro Status
-    plan: { type: String, enum: ['free', 'pro', 'team'], default: 'free' },
-    isPro: { type: Boolean, default: false },
+const User = createFirestoreModel({
+  collection: 'users',
+  timestamps: true,
+  hiddenFields: ['password'],
+  dateFields: [
+    'lastLogin',
+    'subscription.requestedAt',
+    'subscription.approvedAt',
+    'subscription.expiresAt',
+  ],
+  uniqueFields: ['email'],
+  defaults: () => ({
+    name: '',
+    email: '',
+    phone: '',
+    avatarColor: '#0F7A52',
+    bio: '',
+    timezone: 'Asia/Kolkata',
+    role: 'user',
+    loginCount: 0,
+    lastLogin: null,
+    plan: 'free',
+    isPro: false,
     subscription: {
-      status: { type: String, enum: ['inactive', 'active', 'pending_approval', 'expired'], default: 'inactive' },
-      plan: { type: String, default: 'free' },
-      billingCycle: { type: String, enum: ['monthly', 'quarterly', 'yearly', 'lifetime'], default: 'monthly' },
-      transactionId: { type: String, default: null },
-      amount: { type: Number, default: 0 },
-      requestedAt: { type: Date, default: null },
-      approvedAt: { type: Date, default: null },
-      expiresAt: { type: Date, default: null },
+      status: 'inactive',
+      plan: 'free',
+      billingCycle: 'monthly',
+      transactionId: null,
+      amount: 0,
+      requestedAt: null,
+      approvedAt: null,
+      expiresAt: null,
     },
-
-    // Productivity streak
     streak: {
-      current: { type: Number, default: 0 },
-      longest: { type: Number, default: 0 },
-      lastActiveDate: { type: String, default: null }, // 'YYYY-MM-DD'
+      current: 0,
+      longest: 0,
+      lastActiveDate: null,
     },
-
-    // Per-user preferences
     settings: {
-      theme: { type: String, enum: ['light', 'dark', 'system'], default: 'system' },
-      accent: { type: String, default: 'emerald' },
-      weekStart: { type: String, enum: ['sun', 'mon'], default: 'mon' },
+      theme: 'system',
+      accent: 'emerald',
+      weekStart: 'mon',
       notifications: {
-        dueSoon: { type: Boolean, default: true },
-        dailyDigest: { type: Boolean, default: true },
-        streakReminder: { type: Boolean, default: true },
-        phoneAlerts: { type: Boolean, default: true },
-        pendingTaskSms: { type: Boolean, default: true },
+        dueSoon: true,
+        dailyDigest: true,
+        streakReminder: true,
+        phoneAlerts: true,
+        pendingTaskSms: true,
       },
-      compactMode: { type: Boolean, default: false },
+      compactMode: false,
+    },
+  }),
+  validate(doc, { isNew }) {
+    if (!doc.name || !String(doc.name).trim()) {
+      throw makeValidationError('name', 'Name is required');
+    }
+    doc.name = String(doc.name).trim().slice(0, 60);
+
+    if (!doc.email || !/^\S+@\S+\.\S+$/.test(String(doc.email))) {
+      throw makeValidationError('email', 'Please provide a valid email');
+    }
+
+    if (isNew && (!doc.password || String(doc.password).length < 6)) {
+      throw makeValidationError('password', 'Password is required (min 6 characters)');
+    }
+  },
+  async beforeSave(doc, { isNew, original }) {
+    if (doc.email) doc.email = String(doc.email).trim().toLowerCase();
+    if (doc.phone !== undefined) doc.phone = String(doc.phone).trim();
+    if (doc.bio !== undefined) doc.bio = String(doc.bio).slice(0, 240);
+
+    if (doc.password !== undefined) {
+      const changed = isNew || !original || doc.password !== original.password;
+      if (changed) {
+        if (String(doc.password).length < 6) {
+          throw makeValidationError('password', 'Password must be at least 6 characters');
+        }
+        doc.password = await bcrypt.hash(String(doc.password), 10);
+      }
+    }
+  },
+  methods: {
+    matchPassword(entered) {
+      return bcrypt.compare(String(entered), String(this.password || ''));
+    },
+    toPublic() {
+      const o = this.toObject();
+      delete o.password;
+      return o;
     },
   },
-  { timestamps: true }
-);
-
-// Hash the password whenever it is set or changed (async hook — no `next` needed)
-userSchema.pre('save', async function hashPassword() {
-  if (!this.isModified('password')) return;
-  this.password = await bcrypt.hash(this.password, 10);
 });
 
-userSchema.methods.matchPassword = function matchPassword(entered) {
-  return bcrypt.compare(entered, this.password);
-};
-
-userSchema.methods.toPublic = function toPublic() {
-  const o = this.toObject();
-  delete o.password;
-  return o;
-};
-
-module.exports = mongoose.model('User', userSchema);
+module.exports = User;

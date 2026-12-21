@@ -1,25 +1,36 @@
-const mongoose = require('mongoose');
+const { createFirestoreModel, makeValidationError } = require('../utils/firestoreModel');
 
-const subtaskSchema = new mongoose.Schema(
-  {
-    task: { type: mongoose.Schema.Types.ObjectId, ref: 'Task', required: true, index: true },
-    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-
-    title: { type: String, required: [true, 'Subtask title is required'], trim: true, maxlength: 160 },
-    notes: { type: String, default: '', maxlength: 1000 },
-
-    // The date this piece of work is scheduled for — the heart of TaskFlow
-    date: { type: Date, required: [true, 'Subtask date is required'], index: true },
-
-    completed: { type: Boolean, default: false },
-    completedAt: { type: Date, default: null },
-
-    order: { type: Number, default: 0 },
-    estimateMinutes: { type: Number, default: null },
+const Subtask = createFirestoreModel({
+  collection: 'subtasks',
+  timestamps: true,
+  dateFields: ['date', 'completedAt'],
+  idFields: ['task', 'user'],
+  populateRefs: {
+    task: { collection: 'tasks' },
   },
-  { timestamps: true }
-);
+  defaults: () => ({
+    task: null,
+    user: null,
+    title: '',
+    notes: '',
+    date: null,
+    completed: false,
+    completedAt: null,
+    order: 0,
+    estimateMinutes: null,
+  }),
+  validate(doc) {
+    if (!doc.task) throw makeValidationError('task', 'Task is required');
+    if (!doc.user) throw makeValidationError('user', 'User is required');
+    if (!doc.title || !String(doc.title).trim()) {
+      throw makeValidationError('title', 'Subtask title is required');
+    }
+    if (!doc.date) throw makeValidationError('date', 'Subtask date is required');
+    doc.title = String(doc.title).trim().slice(0, 160);
+    doc.notes = String(doc.notes || '').slice(0, 1000);
+    doc.completed = Boolean(doc.completed);
+    doc.order = Number(doc.order) || 0;
+  },
+});
 
-subtaskSchema.index({ user: 1, date: 1 });
-
-module.exports = mongoose.model('Subtask', subtaskSchema);
+module.exports = Subtask;

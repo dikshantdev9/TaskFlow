@@ -1,18 +1,4 @@
-const mongoose = require('mongoose');
-
-const planConfigSchema = new mongoose.Schema(
-  {
-    key: { type: String, required: true, unique: true, enum: ['monthly', 'quarterly', 'yearly'] },
-    name: { type: String, required: true },
-    price: { type: Number, required: true },
-    days: { type: Number, required: true },
-    badge: { type: String, default: '' },
-    description: { type: String, default: '' },
-    equivalentText: { type: String, default: '' },
-    active: { type: Boolean, default: true },
-  },
-  { timestamps: true }
-);
+const { createFirestoreModel, makeValidationError } = require('../utils/firestoreModel');
 
 const DEFAULT_PLANS = [
   {
@@ -47,12 +33,39 @@ const DEFAULT_PLANS = [
   },
 ];
 
-planConfigSchema.statics.getOrSeedPlans = async function () {
-  let count = await this.countDocuments();
+const PlanConfig = createFirestoreModel({
+  collection: 'planConfigs',
+  timestamps: true,
+  uniqueFields: ['key'],
+  defaults: () => ({
+    key: 'monthly',
+    name: '',
+    price: 0,
+    days: 30,
+    badge: '',
+    description: '',
+    equivalentText: '',
+    active: true,
+  }),
+  validate(doc) {
+    if (!['monthly', 'quarterly', 'yearly'].includes(doc.key)) {
+      throw makeValidationError('key', `Invalid plan key: ${doc.key}`);
+    }
+    if (!doc.name || !String(doc.name).trim()) {
+      throw makeValidationError('name', 'Plan name is required');
+    }
+    doc.price = Number(doc.price);
+    doc.days = Number(doc.days);
+    doc.active = Boolean(doc.active);
+  },
+});
+
+PlanConfig.getOrSeedPlans = async function getOrSeedPlans() {
+  const count = await PlanConfig.countDocuments();
   if (count === 0) {
-    await this.insertMany(DEFAULT_PLANS);
+    await PlanConfig.insertMany(DEFAULT_PLANS);
   }
-  return this.find().sort({ days: 1 });
+  return PlanConfig.find().sort({ days: 1 });
 };
 
-module.exports = mongoose.model('PlanConfig', planConfigSchema);
+module.exports = PlanConfig;

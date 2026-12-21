@@ -168,7 +168,7 @@ exports.approveSubscription = asyncHandler(async (req, res) => {
   user.isPro = true;
   user.plan = 'pro';
   user.subscription = {
-    ...(user.subscription ? user.subscription.toObject() : {}),
+    ...(user.subscription || {}),
     status: 'active',
     plan: 'pro',
     approvedAt: new Date(),

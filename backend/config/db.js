@@ -1,67 +1,92 @@
-const mongoose = require('mongoose');
-const JWT_FALLBACK_SECRET = '98ee51da6536ff874401fbb2467c28673b795a626c533c6c71ea6727cad389d5';
+const fs = require('fs');
+const path = require('path');
+const { initializeApp, getApps, getApp, cert } = require('firebase-admin/app');
+const { getFirestore } = require('firebase-admin/firestore');
+
+let firestoreInstance = null;
 
 /**
- * Connect to MongoDB.
- *
- * Uses process.env.MONGO_URI when present (local mongod or MongoDB Atlas).
- * If MONGO_URI is missing AND USE_MEMORY_DB=true, an ephemeral in-process
- * MongoDB is started instead so the app can run with zero setup.
+ * Load Firebase service account credentials from environment variables.
+ * Supports:
+ * 1. FIREBASE_SERVICE_ACCOUNT_BASE64 (base64-encoded JSON)
+ * 2. FIREBASE_SERVICE_ACCOUNT_JSON (raw JSON string)
+ * 3. FIREBASE_PROJECT_ID + FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY
+ * 4. FIREBASE_SERVICE_ACCOUNT_PATH / GOOGLE_APPLICATION_CREDENTIALS (local JSON file)
+ */
+function loadServiceAccount() {
+  if (process.env.FIREBASE_SERVICE_ACCOUNT_BASE64) {
+    const raw = Buffer.from(process.env.FIREBASE_SERVICE_ACCOUNT_BASE64.trim(), 'base64').toString('utf8');
+    return JSON.parse(raw);
+  }
+
+  if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    return JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  }
+
+  if (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) {
+    return {
+      projectId: process.env.FIREBASE_PROJECT_ID.trim(),
+      clientEmail: process.env.FIREBASE_CLIENT_EMAIL.trim(),
+      privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+    };
+  }
+
+  const credPath = process.env.FIREBASE_SERVICE_ACCOUNT_PATH || process.env.GOOGLE_APPLICATION_CREDENTIALS;
+  if (credPath) {
+    const resolved = path.isAbsolute(credPath) ? credPath : path.resolve(process.cwd(), credPath);
+    if (fs.existsSync(resolved)) {
+      return JSON.parse(fs.readFileSync(resolved, 'utf8'));
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Initialize Firebase Admin SDK and return the Cloud Firestore instance.
+ * Safe to call repeatedly across serverless invocations.
  */
 async function connectDB() {
-  if (mongoose.connection && mongoose.connection.readyState >= 1) {
-    return mongoose.connection;
-  }
+  if (firestoreInstance) return firestoreInstance;
 
-  const rawUri = String(process.env.MONGO_URI || '').trim();
-  const useMemoryEnv = String(process.env.USE_MEMORY_DB || '').toLowerCase();
-  const isPlaceholderUri =
-    !rawUri ||
-    /YOUR_CLUSTER|your_cluster|<|>/.test(rawUri) ||
-    (rawUri.includes('mongodb.net') && /YOUR_CLUSTER|your_cluster/.test(rawUri));
-
-  const uri = isPlaceholderUri ? undefined : rawUri;
-
-  if (!uri) {
-    if (useMemoryEnv !== 'true' && !process.env.VERCEL) {
-      console.warn('[db] ⚠️  MONGO_URI not configured. For local development, set USE_MEMORY_DB=true.');
-      console.warn('[db] For Vercel/production, configure MONGO_URI in environment variables.');
+  let app;
+  if (!getApps().length) {
+    const serviceAccount = loadServiceAccount();
+    if (!serviceAccount) {
       throw new Error(
-        'MONGO_URI is required. Please set MONGO_URI in your Vercel Environment Variables.'
+        'Firebase credentials are missing. Set FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY (or FIREBASE_SERVICE_ACCOUNT_BASE64).'
       );
     }
-    
-    // In-memory fallback for local dev or initial preview
-    try {
-      const { MongoMemoryServer } = require('mongodb-memory-server');
-      const os = require('os');
-      const tmp = os.tmpdir();
-      const mem = await MongoMemoryServer.create({ binary: { downloadDir: tmp } });
-      const memoryUri = mem.getUri('taskflow');
-      global.__MEMORY_MONGO__ = mem;
-      console.log('[db] Starting in-memory database fallback');
 
-      mongoose.set('strictQuery', true);
-      const conn = await mongoose.connect(memoryUri, {
-        autoIndex: true,
-        serverSelectionTimeoutMS: 5000,
-      });
-      console.log(`[db] MongoDB connected: ${conn.connection.host}/${conn.connection.name}`);
-      return conn;
-    } catch (memErr) {
-      throw new Error('MONGO_URI is required for Vercel deployment. Please add MONGO_URI in your Vercel project Settings -> Environment Variables.');
+    app = initializeApp({
+      credential: cert(serviceAccount),
+    });
+  } else {
+    app = getApp();
+  }
+
+  const db = getFirestore(app);
+  try {
+    db.settings({ ignoreUndefinedProperties: true });
+  } catch (err) {
+    if (!/already been initialized/i.test(err.message)) {
+      throw err;
     }
   }
 
-  console.log('[db] Connecting to MongoDB...');
-  mongoose.set('strictQuery', true);
-  const conn = await mongoose.connect(uri, {
-    autoIndex: true,
-    serverSelectionTimeoutMS: 8000,
-    connectTimeoutMS: 10000,
-  });
-  console.log(`[db] MongoDB connected: ${conn.connection.host}/${conn.connection.name}`);
-  return conn;
+  firestoreInstance = db;
+  console.log(`[db] Cloud Firestore connected (project: ${process.env.FIREBASE_PROJECT_ID || app.options.projectId || 'default'})`);
+  return firestoreInstance;
+}
+
+function getDb() {
+  if (firestoreInstance) return firestoreInstance;
+  if (getApps().length) {
+    firestoreInstance = getFirestore(getApp());
+    return firestoreInstance;
+  }
+  throw new Error('Firestore not initialized. Ensure connectDB() runs before database queries.');
 }
 
 module.exports = connectDB;
+module.exports.getDb = getDb;

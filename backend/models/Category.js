@@ -1,15 +1,23 @@
-const mongoose = require('mongoose');
+const { createFirestoreModel, makeValidationError } = require('../utils/firestoreModel');
 
-const categorySchema = new mongoose.Schema(
-  {
-    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-    name: { type: String, required: true, trim: true, maxlength: 40 },
-    color: { type: String, default: '#0F7A52' },
-    icon: { type: String, default: 'folder' },
+const Category = createFirestoreModel({
+  collection: 'categories',
+  timestamps: true,
+  idFields: ['user'],
+  uniqueCompound: ['user', 'name'],
+  defaults: () => ({
+    user: null,
+    name: '',
+    color: '#0F7A52',
+    icon: 'folder',
+  }),
+  validate(doc) {
+    if (!doc.user) throw makeValidationError('user', 'User is required');
+    if (!doc.name || !String(doc.name).trim()) {
+      throw makeValidationError('name', 'Category name is required');
+    }
+    doc.name = String(doc.name).trim().slice(0, 40);
   },
-  { timestamps: true }
-);
+});
 
-categorySchema.index({ user: 1, name: 1 }, { unique: true });
-
-module.exports = mongoose.model('Category', categorySchema);
+module.exports = Category;

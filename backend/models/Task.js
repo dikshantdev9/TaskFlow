@@ -1,43 +1,53 @@
-const mongoose = require('mongoose');
+const { createFirestoreModel, makeValidationError } = require('../utils/firestoreModel');
 
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'];
 
-const taskSchema = new mongoose.Schema(
-  {
-    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-
-    title: { type: String, required: [true, 'Task title is required'], trim: true, maxlength: 140 },
-    description: { type: String, default: '', maxlength: 2000 },
-    notes: { type: String, default: '', maxlength: 5000 },
-
-    category: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', default: null },
-    tags: { type: [String], default: [] },
-
-    priority: { type: String, enum: PRIORITIES, default: 'medium', index: true },
-
-    startDate: { type: Date, default: null },
-    dueDate: { type: Date, default: null },
-
-    // Cached progress — recomputed by utils/calculateProgress.js on every subtask change
-    progress: { type: Number, default: 0, min: 0, max: 100 },
-    subtaskCount: { type: Number, default: 0 },
-    completedCount: { type: Number, default: 0 },
-
-    status: { type: String, enum: ['active', 'completed'], default: 'active', index: true },
-    completedAt: { type: Date, default: null },
-
-    pinned: { type: Boolean, default: false },
-    color: { type: String, default: '#0F7A52' },
-
-    // Soft delete (Trash + restore)
-    deleted: { type: Boolean, default: false, index: true },
-    deletedAt: { type: Date, default: null },
+const Task = createFirestoreModel({
+  collection: 'tasks',
+  timestamps: true,
+  dateFields: ['startDate', 'dueDate', 'completedAt', 'deletedAt'],
+  idFields: ['user', 'category'],
+  populateRefs: {
+    category: { collection: 'categories' },
   },
-  { timestamps: true }
-);
+  defaults: () => ({
+    user: null,
+    title: '',
+    description: '',
+    notes: '',
+    category: null,
+    tags: [],
+    priority: 'medium',
+    startDate: null,
+    dueDate: null,
+    progress: 0,
+    subtaskCount: 0,
+    completedCount: 0,
+    status: 'active',
+    completedAt: null,
+    pinned: false,
+    color: '#0F7A52',
+    deleted: false,
+    deletedAt: null,
+  }),
+  validate(doc) {
+    if (!doc.user) throw makeValidationError('user', 'User is required');
+    if (!doc.title || !String(doc.title).trim()) {
+      throw makeValidationError('title', 'Task title is required');
+    }
+    doc.title = String(doc.title).trim().slice(0, 140);
+    doc.description = String(doc.description || '').slice(0, 2000);
+    doc.notes = String(doc.notes || '').slice(0, 5000);
 
-taskSchema.index({ user: 1, deleted: 1, status: 1 });
-taskSchema.index({ title: 'text', description: 'text', tags: 'text' });
+    if (!PRIORITIES.includes(doc.priority)) {
+      throw makeValidationError('priority', `Invalid priority: ${doc.priority}`);
+    }
+    if (!['active', 'completed'].includes(doc.status)) {
+      throw makeValidationError('status', `Invalid status: ${doc.status}`);
+    }
+    if (!Array.isArray(doc.tags)) doc.tags = [];
+  },
+});
 
-module.exports = mongoose.model('Task', taskSchema);
+module.exports = Task;
 module.exports.PRIORITIES = PRIORITIES;
